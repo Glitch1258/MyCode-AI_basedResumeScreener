@@ -1,5 +1,10 @@
-"""ui_helpers.py — HTML builders and constants for the Gradio UI."""
+"""HTML + DataFrame helpers for the Gradio UI."""
+import html as _html
 import os
+
+import pandas as pd
+
+from resume_filter import matches_processed_text
 
 EMPTY_PREVIEW_HTML = (
     "<div style='display:flex;align-items:center;justify-content:center;"
@@ -8,38 +13,74 @@ EMPTY_PREVIEW_HTML = (
 )
 
 
+def make_display_df(view_df) -> pd.DataFrame:
+    """Single-column display table used by the candidates list."""
+    if view_df is None or getattr(view_df, "empty", True):
+        return pd.DataFrame(columns=["Candidate Name"])
+    if "Candidate Name" not in view_df.columns:
+        return pd.DataFrame(columns=["Candidate Name"])
+    return view_df[["Candidate Name"]].copy()
+
+
+def empty_match_df() -> pd.DataFrame:
+    return pd.DataFrame(columns=["Found", "Keyword"])
+
+
 def pdf_iframe_html(highlighted_path: str, original_path: str, height: int = 620) -> str:
-    """
-    Build the inline preview HTML for one slot.
-    The <iframe> src and the 'Open in new tab' link both point at the
-    highlighted copy. original_path is only kept so the slot state shape
-    stays the same; it is used elsewhere for the slot title.
-    """
-    iframe_url = f"/gradio_api/file={highlighted_path}"
-    link_url = f"/gradio_api/file={highlighted_path}"
-    return f"""
-    <div style="width:100%;height:{height}px;">
-      <iframe src="{iframe_url}"
-              style="width:100%;height:100%;border:1px solid #ddd;border-radius:6px;"
-              title="Highlighted PDF"></iframe>
-    </div>
-    <p style="margin-top:6px;">
-      <a href="{link_url}" target="_blank" rel="noopener">Open in new tab ↗</a>
-    </p>
-    """
+    url = f"/gradio_api/file={highlighted_path}"
+    return (
+        f"<div style='width:100%;height:{height}px;'>"
+        f"<iframe src='{url}' style='width:100%;height:100%;border:1px solid #ddd;"
+        f"border-radius:6px;' title='Highlighted PDF'></iframe></div>"
+        f"<p style='margin-top:6px;'><a href='{url}' target='_blank' "
+        f"rel='noopener'>Open in new tab ↗</a></p>"
+    )
 
 
 def slot_from_state(slot, slot_num: int):
-    """
-    slot is None or (highlighted_path, original_path).
-    Returns (html, title_markdown).
-    """
     if not slot:
         return EMPTY_PREVIEW_HTML, f"### Preview Slot {slot_num}"
     try:
-        highlighted, original = slot
+        highlighted, original = slot[0], slot[1]
     except Exception:
         return EMPTY_PREVIEW_HTML, f"### Preview Slot {slot_num}"
-    html = pdf_iframe_html(highlighted, original)
-    title = f"### Preview Slot {slot_num}: {os.path.basename(original)}"
-    return html, title
+    return pdf_iframe_html(highlighted, original), \
+           f"### Preview Slot {slot_num}: {os.path.basename(original)}"
+
+
+def slot_title(slot, slot_num: int) -> str:
+    if not slot:
+        return f"### Preview Slot {slot_num}"
+    try:
+        return f"### Preview Slot {slot_num}: {os.path.basename(slot[1])}"
+    except Exception:
+        return f"### Preview Slot {slot_num}"
+
+
+def get_match_data(full_results_df, pdf_path, keywords):
+    kws = list(keywords or [])
+    if not kws:
+        return []
+    if full_results_df is None or getattr(full_results_df, "empty", True):
+        return [(kw, False) for kw in kws]
+    if "PDF Path" not in full_results_df.columns:
+        return [(kw, False) for kw in kws]
+    match = full_results_df[full_results_df["PDF Path"].astype(str) == str(pdf_path)]
+    if match.empty:
+        return [(kw, False) for kw in kws]
+    try:
+        row_id = int(match.iloc[0]["row_id"])
+    except Exception:
+        return [(kw, False) for kw in kws]
+    pts = full_results_df.attrs.get("processed_texts", [])
+    text = pts[row_id] if 0 <= row_id < len(pts) else ""
+    return [(kw, matches_processed_text(text, kw)) for kw in kws]
+
+
+def build_match_df(matches) -> pd.DataFrame:
+    if not matches:
+        return empty_match_df()
+    return pd.DataFrame(
+        [{"Found": "✅" if f else "❌", "Keyword": str(kw)} for kw, f in matches],
+        columns=["Found", "Keyword"],
+    )

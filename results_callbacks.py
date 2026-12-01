@@ -1,4 +1,4 @@
-"""results_callbacks.py — Gradio handlers for save/load dialogs."""
+"""Save/load dialog callbacks."""
 from __future__ import annotations
 
 import logging
@@ -9,19 +9,15 @@ import gradio as gr
 from callbacks import save_results as save_results_csv
 from pipeline_stages import DEFAULT_STAGE
 from pipeline_ui import stage_status_md
-from rating import DEFAULT_RATING, make_display_df
 from results_store import delete_run, list_runs, load_run, save_run
-from star_rating import star_updates
-from ui_helpers import EMPTY_PREVIEW_HTML
+from ui_helpers import EMPTY_PREVIEW_HTML, empty_match_df, make_display_df
 
 logger = logging.getLogger(__name__)
 
 
 def _runs_to_choices(runs):
-    return [
-        (f"{r['name']}  —  {r['created_at']}  ({r['n_candidates']} candidates)", r["id"])
-        for r in runs
-    ]
+    return [(f"{r['name']}  —  {r['created_at']}  ({r['n_candidates']} candidates)", r["id"])
+            for r in runs]
 
 
 def open_save_dialog(full_results_df):
@@ -36,31 +32,26 @@ def cancel_save_dialog():
     return gr.update(visible=False), ""
 
 
-def save_to_db(name, full_results_df, ratings, summary, stages, emails):
-    """Outputs: save_dialog, save_dialog_status, save_name_input."""
+def save_to_db(name, full_results_df, summary, stages):
     if full_results_df is None or getattr(full_results_df, "empty", True):
         return gr.update(), "⚠️ Nothing to save.", gr.update()
-    result = save_run(name, full_results_df, ratings or {},
-                      summary or "", stages or {}, emails or {})
+    result = save_run(name, full_results_df, {}, summary or "", stages or {}, {})
     if result["ok"]:
         return gr.update(visible=False), "", gr.update(value="")
     return gr.update(), f"❌ {result['message']}", gr.update()
 
 
-def save_csv_only(full_results_df, ratings):
-    msg = save_results_csv(full_results_df, ratings)
-    return f"📄 {msg}"
+def save_csv_only(full_results_df):
+    return f"📄 {save_results_csv(full_results_df)}"
 
 
 def open_load_dialog():
     runs = list_runs()
     if not runs:
-        return (gr.update(visible=True),
-                gr.update(choices=[], value=None),
-                "No saved runs yet — run a screening and click 💾 Save Results.")
+        return (gr.update(visible=True), gr.update(choices=[], value=None),
+                "No saved runs yet.")
     return (gr.update(visible=True),
-            gr.update(choices=_runs_to_choices(runs), value=None),
-            "")
+            gr.update(choices=_runs_to_choices(runs), value=None), "")
 
 
 def cancel_load_dialog():
@@ -77,60 +68,61 @@ def delete_selected_run(run_id):
 
 
 def _load_unchanged(msg=""):
-    """42 no-op outputs matching load_selected_run."""
+    """29 no-op outputs."""
     return (
-        gr.update(), gr.update(), gr.update(),   # results, full, view
-        gr.update(), gr.update(),                # slot1 html, state
-        gr.update(), gr.update(),                # slot2 html, state
-        gr.update(),                             # active slot
-        gr.update(),                             # summary
-        gr.update(), gr.update(),                # slot titles
-        gr.update(), gr.update(),                # kw state, cb
-        gr.update(),                             # ratings
-        gr.update(),                             # stages state
-        gr.update(),                             # emails state (new)
-        gr.update(), gr.update(),                # sort, sort_btn
-        gr.update(), gr.update(),                # slot1 stage md, slot2 stage md
-        *[gr.update()] * 10,                     # slot1 stars
-        *[gr.update()] * 10,                     # slot2 stars
-        gr.update(),                             # load_dialog
-        msg,                                     # load_dialog_status
+        gr.update(), gr.update(), gr.update(),
+        gr.update(), gr.update(), gr.update(),
+        gr.update(), gr.update(), gr.update(),
+        gr.update(), gr.update(), gr.update(),
+        gr.update(), gr.update(), gr.update(),
+        gr.update(), gr.update(),
+        gr.update(), gr.update(),
+        gr.update(),
+        gr.update(), gr.update(),
+        gr.update(), gr.update(), gr.update(), gr.update(), gr.update(),
+        gr.update(), msg,
     )
 
 
 def load_selected_run(run_id):
-    """Outputs: 19 state/UI + 20 stars + load_dialog + status = 42."""
+    """29 outputs."""
     if not run_id:
         return _load_unchanged("⚠️ Select a run first.")
     data = load_run(int(run_id))
     if data is None:
         return _load_unchanged("❌ Could not load that run.")
-
     df = data["results_df"]
-    ratings = data["ratings"] or {}
     stages = data.get("stages") or {}
-    emails = data.get("emails") or {}
     summary = data["summary"] or ""
 
+    reranker_on = "Final Cross-Encoder Score" in df.columns and not df["Final Cross-Encoder Score"].isna().all()
+    sort_btn_label = "📊 Sort: Keyword %" if reranker_on else "📊 Sort: SBERT"
+
     return (
-        make_display_df(df, ratings),            # results_output
-        df,                                      # full_results_state
-        df.copy(),                               # view_state
-        EMPTY_PREVIEW_HTML, None,                # slot1
-        EMPTY_PREVIEW_HTML, None,                # slot2
-        1,                                       # active_slot_state
-        summary,                                 # summary_output
-        "### Preview Slot 1", "### Preview Slot 2",   # slot titles
-        [], gr.update(choices=[], value=[]),     # keyword reset
-        ratings,                                 # ratings_state
-        stages,                                  # stages_state
-        emails,                                  # emails_state (new)
-        False,                                   # sort state
-        gr.update(value="⭐ Sort by Rating"),    # sort button
-        stage_status_md(DEFAULT_STAGE),          # slot1 stage md
-        stage_status_md(DEFAULT_STAGE),          # slot2 stage md
-        *star_updates(DEFAULT_RATING),           # slot1 stars
-        *star_updates(DEFAULT_RATING),           # slot2 stars
-        gr.update(visible=False),                # close dialog
+        make_display_df(df),
+        df,
+        df.copy(),
+        gr.update(value=EMPTY_PREVIEW_HTML, visible=True),
+        gr.update(value=empty_match_df(), visible=False),
+        None,
+        gr.update(value=EMPTY_PREVIEW_HTML, visible=True),
+        gr.update(value=empty_match_df(), visible=False),
+        None,
+        1,
+        "table", "table",
+        gr.update(value="📄 Show PDF"),
+        gr.update(value="📄 Show PDF"),
+        summary,
+        "### Preview Slot 1", "### Preview Slot 2",
+        [], gr.update(choices=[], value=[]),
+        stages,
+        stage_status_md(DEFAULT_STAGE),
+        stage_status_md(DEFAULT_STAGE),
+        reranker_on,
+        "All",
+        "bert",
+        gr.update(value="👥 Filter: All"),
+        gr.update(value=sort_btn_label),
+        gr.update(visible=False),
         f"✅ Loaded '{data['name']}' ({len(df)} candidates).",
     )

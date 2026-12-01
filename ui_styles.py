@@ -1,41 +1,4 @@
 CSS = """
-/* ---- Star rating row ---- */
-
-
-.email-modal-box {
-    min-width: 640px !important;
-    max-width: 820px !important;
-}
-.email-modal-box textarea {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
-    font-size: 13px !important;
-}
-.smtp-modal-box {
-    min-width: 520px !important;
-    max-width: 680px !important;
-}
-
-.email-modal-box {
-    min-width: 640px !important;
-    max-width: 820px !important;
-}
-.email-modal-box textarea {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important;
-    font-size: 13px !important;
-}
-
-.star-row {
-    gap: 4px !important;
-    flex-wrap: nowrap !important;
-    margin: 4px 0 8px 0 !important;
-}
-.star-btn {
-    min-width: 30px !important;
-    max-width: 30px !important;
-    padding: 0 !important;
-    font-size: 18px !important;
-    line-height: 1 !important;
-}
 .top-row {
     height: 30vh !important;
     max-height: 30vh !important;
@@ -104,6 +67,23 @@ CSS = """
 }
 
 .name-table { max-height: 760px; overflow-y: auto; }
+
+/* ---- In-slot keyword-match table (gr.Dataframe) ---- */
+.match-table {
+    max-height: 620px !important;
+    min-height: 200px !important;
+    overflow-y: auto !important;
+}
+.match-table table {
+    font-size: 13px !important;
+}
+.match-table thead th,
+.match-table th {
+    background: #eee !important;
+    color: #333333 !important; /* FIX: force dark text on light header background */
+    font-weight: 600 !important;
+    text-align: left !important;
+}
 
 /* ---- Modal overlay (save/load dialogs) ---- */
 .modal-overlay {

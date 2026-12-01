@@ -14,7 +14,7 @@ those, swap `matches_processed_text` for a `raw_text` regex (see notes at bottom
 from __future__ import annotations
 
 import re
-from typing import Iterable, List
+from typing import Dict, Iterable, List
 
 import pandas as pd
 
@@ -148,10 +148,47 @@ def _fallback_filter(df: pd.DataFrame, keywords: List[str], require_all: bool) -
         out.attrs[k] = v
     return out
 
+
+# --------------------------------------------------------------------------- #
+# Keyword-match reporting (in-slot table + sort-by-keyword feature)
+# --------------------------------------------------------------------------- #
+def keyword_match_details(processed_text: str, keywords: List[str]) -> List[tuple]:
+    """Return list of (keyword, found_bool) for each keyword."""
+    kws = clean_keywords(keywords)
+    return [(kw, matches_processed_text(processed_text, kw)) for kw in kws]
+
+
+def keyword_match_percentage(processed_text: str, keywords: List[str]) -> float:
+    """Return 0–100 percentage of `keywords` found in `processed_text`."""
+    kws = clean_keywords(keywords)
+    if not kws:
+        return 0.0
+    found = sum(1 for kw in kws if matches_processed_text(processed_text, kw))
+    return 100.0 * found / len(kws)
+
+
+def compute_keyword_scores(full_results_df, keywords) -> Dict[int, float]:
+    """Return {row_id: percentage} keyed by original row_id (0–100)."""
+    if full_results_df is None or getattr(full_results_df, "empty", True):
+        return {}
+    kws = clean_keywords(keywords)
+    if not kws:
+        return {}
+    processed_texts = full_results_df.attrs.get("processed_texts", [])
+    row_ids = (
+        full_results_df["row_id"].astype(int).tolist()
+        if "row_id" in full_results_df.columns
+        else list(range(len(full_results_df)))
+    )
+    scores: Dict[int, float] = {}
+    for rid in row_ids:
+        text = processed_texts[rid] if 0 <= rid < len(processed_texts) else ""
+        scores[rid] = keyword_match_percentage(text, kws)
+    return scores
+
 # If you ever want raw_text-based matching instead, replace matches_processed_text with:
 #     def matches_raw_text(raw_text: str, keyword: str) -> bool:
 #         if not raw_text:
 #             return False
-#         # word-boundary, case-insensitive, tolerant of punctuation around keyword
 #         pat = r"(?<!\w)" + re.escape(keyword) + r"(?!\w)"
 #         return re.search(pat, raw_text, flags=re.IGNORECASE) is not None
