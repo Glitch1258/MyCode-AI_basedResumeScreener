@@ -1,4 +1,4 @@
-"""Browser-native mass email via Gmail compose URL."""
+"""Browser-native mass email via Gmail compose URL + Google Calendar links."""
 import urllib.parse
 from typing import List, Dict, Optional
 
@@ -61,3 +61,19 @@ def build_mailto_url(bcc_list: List[str], subject: str = "", body: str = "") -> 
 def chunk_recipients(emails: List[str], max_per_chunk: int = MAX_BCC_PER_LINK) -> List[List[str]]:
     """Split recipients into chunks that fit within URL length limits."""
     return [emails[i:i + max_per_chunk] for i in range(0, len(emails), max_per_chunk)]
+
+
+def build_gcal_url(summary: str, start_dt, end_dt, details: str = "", location: str = "", email: str = "") -> str:
+    """Build a Google Calendar event template URL."""
+    fmt = "%Y%m%dT%H%M%S"
+    dates = f"{start_dt.strftime(fmt)}/{end_dt.strftime(fmt)}"
+    params = {
+        "action": "TEMPLATE",
+        "text": summary,
+        "dates": dates,
+        "details": details,
+        "location": location,
+    }
+    if email:
+        params["add"] = email
+    return "https://calendar.google.com/calendar/render?" + urllib.parse.urlencode(params)

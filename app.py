@@ -3,6 +3,7 @@ import logging
 import os
 import socket
 import tempfile
+import datetime
 
 import gradio as gr
 
@@ -24,7 +25,10 @@ from results_ui import build_save_dialog, build_load_dialog
 from resume_filter import MAX_FILTER_KEYWORDS
 from ui_helpers import EMPTY_PREVIEW_HTML, empty_match_df
 from ui_styles import CSS, SCROLL_LEFT_JS, SCROLL_RIGHT_JS
-from mass_email import get_emails_by_stage, build_gmail_url, build_mailto_url, chunk_recipients
+from mass_email import (
+    get_emails_by_stage, build_gmail_url, build_mailto_url,
+    chunk_recipients, build_gcal_url
+)
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +49,22 @@ def _find_free_port(start: int = 7860, end: int = 7920) -> int:
         except OSError:
             continue
     return start
+
+
+def _parse_datetime_safe(year_str, month_str, day_str, hour_str, min_str) -> datetime.datetime:
+    """Builds a datetime from year/month/day/hour/minute dropdown selections."""
+    try:
+        year = int(year_str)
+        month = int(month_str)
+        day = int(day_str)
+        hour = int(hour_str)
+        minute = int(min_str)
+        return datetime.datetime(year, month, day, hour, minute)
+    except (TypeError, ValueError) as e:
+        raise ValueError(
+            f"Invalid date/time: year={year_str}, month={month_str}, day={day_str}, "
+            f"hour={hour_str}, min={min_str} ({e})"
+        )
 
 
 def create_gradio_interface():
@@ -70,7 +90,6 @@ def create_gradio_interface():
         slot2_view_mode = gr.State(value="table")
         stages_state = gr.State(value={})
 
-        # New States
         reranker_on_state = gr.State(value=True)
         role_filter_state = gr.State(value="All")
         sort_mode_state = gr.State(value="bert")
@@ -117,6 +136,7 @@ def create_gradio_interface():
             role_filter_btn = gr.Button("👥 Filter: All", variant="secondary", scale=1)
             toggle_sort_btn = gr.Button("📊 Sort: Keyword %", variant="secondary", scale=1)
             email_stage_btn = gr.Button("📨 Email Stage", variant="secondary", scale=1)
+            schedule_btn = gr.Button("📅 Schedule Interview", variant="secondary", scale=1)
 
         processing_banner = gr.Markdown(value="", visible=False)
 
@@ -184,17 +204,9 @@ def create_gradio_interface():
                 - **👥 Filter** cycles through pipeline stages (All → Screened → Interviewing...)
                 - **📊 Sort** toggles between Keyword % and ML Score (BERT/SBERT)
 
-                ### Import keywords
-                - **📄 Import file** reads `.docx` / `.txt` / `.pdf`
-                - Imported keywords start **unchecked**
-
-                ### Pipeline
-                - **▶ Advance / ✖ Reject** move a candidate through stages
-
-                ### Mass Email
-                - Click **📨 Email Stage**, choose a stage, and generate links.
-                - Links open your browser's Gmail or your default mail client.
-                - Recipients are automatically added to **BCC** to protect privacy.
+                ### Mass Email & Scheduling
+                - Click **📨 Email Stage** to generate Gmail BCC links.
+                - Click **📅 Schedule Interview** to stagger Google Calendar links. Pick year/month/day from dropdowns plus start time and duration; the app calculates each candidate's time slot automatically.
 
                 ### Persistence
                 - Saved runs live in `./data/results.db`
@@ -220,6 +232,55 @@ def create_gradio_interface():
                 with gr.Row():
                     build_email_btn = gr.Button("🔗 Generate Email Links", variant="primary", scale=2)
                     cancel_email_btn = gr.Button("Cancel", variant="stop", scale=1)
+
+        # Interview Scheduling Modal
+        with gr.Column(visible=False, elem_classes=["modal-overlay"]) as interview_dialog:
+            with gr.Column(elem_classes=["modal-box"]):
+                gr.Markdown("### 📅 Schedule Interviews")
+                int_stage = gr.Dropdown(
+                    choices=["Screened", "Interviewing", "Offered", "Hired"],
+                    value="Screened",
+                    label="Target hiring stage",
+                )
+
+                # Date (dropdowns) + Time + Duration
+                with gr.Row():
+                    int_year = gr.Dropdown(
+                        choices=[str(y) for y in range(2026, 3027)],
+                        value="2026",
+                        label="📅 Year",
+                    )
+                    int_month = gr.Dropdown(
+                        choices=[f"{m:02d}" for m in range(1, 13)],
+                        value="01",
+                        label="Month",
+                    )
+                    int_day = gr.Dropdown(
+                        choices=[f"{d:02d}" for d in range(1, 32)],
+                        value="01",
+                        label="Day",
+                    )
+                    int_hour = gr.Dropdown(
+                        choices=[f"{i:02d}" for i in range(24)],
+                        value="09",
+                        label="Hour (24h)",
+                    )
+                    int_minute = gr.Dropdown(
+                        choices=[f"{i:02d}" for i in range(60)],
+                        value="00",
+                        label="Minute",
+                    )
+                    int_duration = gr.Number(
+                        label="Mins per candidate", value=30, minimum=5, maximum=120)
+
+                int_title = gr.Textbox(label="Event Title", value="Interview")
+                int_desc = gr.Textbox(label="Description", value="Interview for the position.")
+                int_location = gr.Textbox(label="Location / Video Link (optional)")
+                int_status = gr.Markdown("")
+                int_links = gr.HTML("")
+                with gr.Row():
+                    build_int_btn = gr.Button("🔗 Generate Calendar Links", variant="primary", scale=2)
+                    cancel_int_btn = gr.Button("Cancel", variant="stop", scale=1)
 
         # ---- Core Event Wiring ----
 
@@ -409,6 +470,89 @@ def create_gradio_interface():
             fn=generate_email_links,
             inputs=[full_results_state, stages_state, stage_selector],
             outputs=[email_status, email_links])
+
+        # ---- Schedule Interviews ----
+        def open_interview_modal():
+            return gr.update(visible=True), "", ""
+
+        def cancel_interview():
+            return gr.update(visible=False), "", ""
+
+        def generate_interview_links(
+                full_results_df, stages, stage_choice,
+                year_str, month_str, day_str, hour_str, min_str,
+                duration, title, desc, location):
+            if full_results_df is None or getattr(full_results_df, "empty", True):
+                return "⚠️ Run a screening first.", ""
+
+            try:
+                start_dt = _parse_datetime_safe(year_str, month_str, day_str, hour_str, min_str)
+            except Exception as e:
+                return f"⚠️ Invalid date/time: {e}", ""
+
+            if "Email" not in full_results_df.columns or "PDF Path" not in full_results_df.columns:
+                return "⚠️ No email data available.", ""
+
+            candidates = []
+            for _, row in full_results_df.iterrows():
+                pdf_path = str(row.get("PDF Path", ""))
+                stage = stages.get(pdf_path, "Screened")
+                if stage != stage_choice:
+                    continue
+                email = str(row.get("Email") or "").strip().lower()
+                name = str(row.get("Candidate Name") or "Candidate")
+                if not email or email == "placeholder@gmail.com":
+                    continue
+                candidates.append((name, email))
+
+            if not candidates:
+                return f"ℹ️ No candidates with real emails in stage '{stage_choice}'.", ""
+
+            links_html = "<div style='margin-top:12px; max-height:400px; overflow-y:auto;'>"
+            current_start = start_dt
+
+            for name, email in candidates:
+                current_end = current_start + datetime.timedelta(minutes=int(duration))
+                gcal = build_gcal_url(f"{title} - {name}", current_start, current_end, desc, location, email)
+
+                time_label = (
+                    f"{current_start.strftime('%Y-%m-%d %H:%M')} - "
+                    f"{current_end.strftime('%H:%M')}"
+                )
+
+                links_html += (
+                    f"<div style='margin-bottom:8px; padding:12px; background:#f9fafb; border:1px solid #e5e7eb; border-radius:6px; display:flex; justify-content:space-between; align-items:center;'>"
+                    f"<div><strong>{name}</strong> <br><span style='font-size:12px;color:#666;'>{email}</span> <br><span style='font-size:12px;color:#2563eb; font-weight:bold;'>⏰ {time_label}</span></div>"
+                    f"<a href='{gcal}' target='_blank' "
+                    f"onclick=\"this.style.background='#10b981';this.textContent='✅ Scheduled';\" "
+                    f"style='background:#4285f4;color:#fff;padding:6px 12px;"
+                    f"border-radius:4px;text-decoration:none;font-weight:bold; font-size:13px;'>📅 Schedule</a>"
+                    f"</div>")
+
+                current_start = current_end
+
+            links_html += "</div>"
+            return (
+                f"✅ Generated staggered links for {len(candidates)} candidate(s) "
+                f"starting {start_dt.strftime('%Y-%m-%d %H:%M')}.",
+                links_html,
+            )
+
+        schedule_btn.click(
+            fn=open_interview_modal, inputs=None,
+            outputs=[interview_dialog, int_status, int_links])
+        cancel_int_btn.click(
+            fn=cancel_interview, inputs=None,
+            outputs=[interview_dialog, int_status, int_links])
+        build_int_btn.click(
+            fn=generate_interview_links,
+            inputs=[
+                full_results_state, stages_state, int_stage,
+                int_year, int_month, int_day, int_hour, int_minute,
+                int_duration, int_title, int_desc, int_location,
+            ],
+            outputs=[int_status, int_links]
+        )
 
     return interface
 
