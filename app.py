@@ -1,9 +1,12 @@
 """Gradio entry point."""
 import logging
 import os
+import shutil
 import socket
 import tempfile
 import datetime
+import uuid
+import zipfile
 
 import gradio as gr
 
@@ -29,8 +32,12 @@ from mass_email import (
     get_emails_by_stage, build_gmail_url, build_mailto_url,
     chunk_recipients, build_gcal_url
 )
+from upload_ui import build_upload_interface, UPLOAD_DIR
 
 logger = logging.getLogger(__name__)
+
+# Set by __main__ before the main UI is created.
+_UPLOAD_PORT = 7861
 
 
 def _is_gradio_v6_plus() -> bool:
@@ -89,6 +96,7 @@ def create_gradio_interface():
         slot1_view_mode = gr.State(value="table")
         slot2_view_mode = gr.State(value="table")
         stages_state = gr.State(value={})
+        empty_confirm_state = gr.State(value=False)
 
         reranker_on_state = gr.State(value=True)
         role_filter_state = gr.State(value="All")
@@ -137,6 +145,7 @@ def create_gradio_interface():
             toggle_sort_btn = gr.Button("📊 Sort: Keyword %", variant="secondary", scale=1)
             email_stage_btn = gr.Button("📨 Email Stage", variant="secondary", scale=1)
             schedule_btn = gr.Button("📅 Schedule Interview", variant="secondary", scale=1)
+            upload_link_btn = gr.Button("🔗 Upload Link", variant="secondary", scale=1)
 
         processing_banner = gr.Markdown(value="", visible=False)
 
@@ -208,6 +217,11 @@ def create_gradio_interface():
                 - Click **📨 Email Stage** to generate Gmail BCC links.
                 - Click **📅 Schedule Interview** to stagger Google Calendar links. Pick year/month/day from dropdowns plus start time and duration; the app calculates each candidate's time slot automatically.
 
+                ### Candidate Uploads
+                - Click **🔗 Upload Link** to get a link you can share with candidates.
+                - Uploaded resumes land in `uploadedResume/` next to `app.py`.
+                - Empty that folder or download everything as a ZIP from the same dialog.
+
                 ### Persistence
                 - Saved runs live in `./data/results.db`
                 """)
@@ -243,7 +257,6 @@ def create_gradio_interface():
                     label="Target hiring stage",
                 )
 
-                # Date (dropdowns) + Time + Duration
                 with gr.Row():
                     int_year = gr.Dropdown(
                         choices=[str(y) for y in range(2026, 3027)],
@@ -281,6 +294,27 @@ def create_gradio_interface():
                 with gr.Row():
                     build_int_btn = gr.Button("🔗 Generate Calendar Links", variant="primary", scale=2)
                     cancel_int_btn = gr.Button("Cancel", variant="stop", scale=1)
+
+        # Upload Link Modal
+        with gr.Column(visible=False, elem_classes=["modal-overlay"]) as upload_link_dialog:
+            with gr.Column(elem_classes=["modal-box"]):
+                gr.Markdown("### 🔗 Candidate Upload Link")
+                gr.Markdown(
+                    "Share this link with candidates so they can upload their resumes."
+                )
+                upload_link_status = gr.Markdown("")
+                upload_link_output = gr.HTML("")
+
+                gr.Markdown("---")
+                upload_folder_info = gr.Markdown("")
+                with gr.Row():
+                    empty_folder_btn = gr.Button("🗑 Empty Folder", variant="stop", scale=1)
+                    zip_btn = gr.Button("📦 Download All as ZIP", variant="secondary", scale=1)
+                zip_output = gr.File(label="ZIP download", interactive=False)
+
+                with gr.Row():
+                    gen_upload_link_btn = gr.Button("🔗 Generate Link", variant="primary", scale=2)
+                    cancel_upload_link_btn = gr.Button("Close", variant="secondary", scale=1)
 
         # ---- Core Event Wiring ----
 
@@ -554,20 +588,171 @@ def create_gradio_interface():
             outputs=[int_status, int_links]
         )
 
+        # ---- Upload Link ----
+        def _folder_info():
+            try:
+                entries = os.listdir(UPLOAD_DIR)
+                files = [f for f in entries if os.path.isfile(os.path.join(UPLOAD_DIR, f))]
+                size = sum(os.path.getsize(os.path.join(UPLOAD_DIR, f)) for f in files)
+                return (f"**{len(files)} file(s)** in `{UPLOAD_DIR}` "
+                        f"({size / 1024:.1f} KB)")
+            except Exception:
+                return f"Uploads save to `{UPLOAD_DIR}`"
+
+        def open_upload_link_modal():
+            return (
+                gr.update(visible=True),
+                "",
+                "",
+                _folder_info(),
+                None,
+                gr.update(value="🗑 Empty Folder"),
+                False,
+            )
+
+        def close_upload_link_modal():
+            return gr.update(visible=False)
+
+        def generate_upload_link(request: gr.Request):
+            host_header = request.headers.get("host", "localhost")
+            hostname = host_header.split(":")[0]
+            link = f"http://{hostname}:{_UPLOAD_PORT}/"
+            html = f"""
+            <div style='margin-top:12px; padding:14px; background:#f0f9ff;
+                        border:1px solid #0ea5e9; border-radius:8px;'>
+                <div style='font-size:13px; color:#0369a1; font-weight:600;'>
+                    Candidate upload link
+                </div>
+                <code style='display:block; margin-top:8px; padding:10px;
+                             background:#fff; border:1px solid #cbd5e1;
+                             border-radius:6px; font-size:13px; word-break:break-all;'>
+                    {link}
+                </code>
+                <div style='margin-top:10px; display:flex; gap:8px;'>
+                    <button onclick="navigator.clipboard.writeText('{link}');
+                            this.textContent='✅ Copied!';"
+                        style='background:#0ea5e9;color:#fff;padding:6px 12px;
+                               border:none;border-radius:4px;cursor:pointer;
+                               font-weight:bold;font-size:13px;'>📋 Copy</button>
+                    <a href='{link}' target='_blank'
+                       style='background:#6b7280;color:#fff;padding:6px 12px;
+                              border-radius:4px;text-decoration:none;
+                              font-weight:bold;font-size:13px;'>🔗 Open</a>
+                </div>
+                <p style='margin-top:10px; font-size:12px; color:#64748b;'>
+                    Files uploaded here are saved to: <code>{UPLOAD_DIR}</code>
+                </p>
+            </div>
+            """
+            return "✅ Link generated.", html
+
+        def empty_folder_click(confirmed):
+            if not confirmed:
+                return (
+                    gr.update(value="⚠️ Click again to confirm"),
+                    True,
+                    _folder_info(),
+                )
+            deleted, failed = 0, 0
+            try:
+                for entry in os.listdir(UPLOAD_DIR):
+                    fp = os.path.join(UPLOAD_DIR, entry)
+                    try:
+                        if os.path.isfile(fp):
+                            os.remove(fp)
+                            deleted += 1
+                        elif os.path.isdir(fp):
+                            shutil.rmtree(fp)
+                            deleted += 1
+                    except Exception:
+                        failed += 1
+            except Exception as e:
+                return (
+                    gr.update(value="🗑 Empty Folder"),
+                    False,
+                    f"❌ Error: {e}",
+                )
+            msg = f"🗑 Deleted {deleted} item(s)."
+            if failed:
+                msg += f" {failed} failed."
+            return (
+                gr.update(value="🗑 Empty Folder"),
+                False,
+                msg,
+            )
+
+        def make_zip():
+            try:
+                files = [f for f in os.listdir(UPLOAD_DIR)
+                         if os.path.isfile(os.path.join(UPLOAD_DIR, f))]
+            except Exception:
+                return None
+            if not files:
+                return None
+            try:
+                path = os.path.join(
+                    tempfile.gettempdir(),
+                    f"uploaded_resumes_{uuid.uuid4().hex[:8]}.zip"
+                )
+                with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+                    for f in files:
+                        z.write(os.path.join(UPLOAD_DIR, f), arcname=f)
+                return path
+            except Exception:
+                return None
+
+        upload_link_btn.click(
+            fn=open_upload_link_modal, inputs=None,
+            outputs=[upload_link_dialog, upload_link_status, upload_link_output,
+                     upload_folder_info, zip_output, empty_folder_btn,
+                     empty_confirm_state],
+        )
+        cancel_upload_link_btn.click(
+            fn=close_upload_link_modal, inputs=None,
+            outputs=[upload_link_dialog],
+        )
+        gen_upload_link_btn.click(
+            fn=generate_upload_link, inputs=None,
+            outputs=[upload_link_status, upload_link_output],
+        )
+        empty_folder_btn.click(
+            fn=empty_folder_click, inputs=[empty_confirm_state],
+            outputs=[empty_folder_btn, empty_confirm_state, upload_folder_info],
+        )
+        zip_btn.click(
+            fn=make_zip, inputs=None,
+            outputs=[zip_output],
+        )
+
     return interface
 
 
 if __name__ == "__main__":
     is_v6 = _is_gradio_v6_plus()
-    port = _find_free_port()
+
+    upload_port = _find_free_port(7860, 7890)
+    main_port = _find_free_port(7890, 7920)
+    _UPLOAD_PORT = upload_port
+
+    # Public upload page (non-blocking)
+    upload_interface = build_upload_interface()
+    upload_interface.launch(
+        share=False, server_name="0.0.0.0", server_port=upload_port,
+        show_error=True, prevent_thread_lock=True, inbrowser=False,
+    )
+
+    # Main app (blocks)
     interface = create_gradio_interface()
     launch_kwargs = dict(
-        share=False, server_name="0.0.0.0", server_port=port,
+        share=False, server_name="0.0.0.0", server_port=main_port,
         allowed_paths=[os.getcwd(), tempfile.gettempdir()],
         show_error=True,
     )
     if is_v6:
         launch_kwargs["theme"] = gr.themes.Soft()
         launch_kwargs["css"] = CSS
-    print(f"\n>>> Launching on http://localhost:{port}\n")
+
+    print(f"\n>>> Main app:      http://localhost:{main_port}/")
+    print(f">>> Candidate upload: http://localhost:{upload_port}/")
+    print(f">>> Uploads folder: {UPLOAD_DIR}\n")
     interface.launch(**launch_kwargs)
