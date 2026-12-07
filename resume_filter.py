@@ -74,7 +74,7 @@ def matches_processed_text(processed_text: str, keyword: str) -> bool:
     if not tokens:
         return False
     pattern = r"\b" + r"\s+".join(re.escape(t) for t in tokens) + r"\b"
-    return re.search(pattern, processed_text) is not None
+    return re.search(pattern, processed_text, flags=re.IGNORECASE) is not None
 
 
 # --------------------------------------------------------------------------- #

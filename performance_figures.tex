@@ -1,0 +1,107 @@
+% Auto-generated from e2.csv by make_figures.py
+% Preamble requirements:
+%   \usepackage{pgfplots}
+%   \pgfplotsset{compat=1.18}
+
+
+%% Requires: \usepackage{pgfplots} \pgfplotsset{compat=1.18}
+%% Requires \usepgfplotslibrary{fillbetween} optional (not needed here).
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    % Left axis: latency
+    \begin{axis}[
+      width=0.85\textwidth, height=0.50\textwidth,
+      xlabel={Number of resumes ($N$)},
+      ylabel={Total latency (s)},
+      axis y line*=left, ymin=0,
+      grid=major,
+      legend style={at={(0.02,0.98)}, anchor=north west},
+      scaled x ticks=false,
+    ]
+      \addplot+[mark=*, thick, blue] coordinates {(10,13.48) (50,31.13) (100,55.26) (250,121.15) (300,139.16)};
+      \addlegendentry{Latency (s)}
+    \end{axis}
+    % Right axis: throughput
+    \begin{axis}[
+      width=0.85\textwidth, height=0.50\textwidth,
+      xlabel={Number of resumes ($N$)},
+      ylabel={Throughput (res/s)},
+      axis y line*=right, axis x line=none,
+      ymin=0,
+      legend style={at={(0.98,0.98)}, anchor=north east},
+      scaled x ticks=false,
+    ]
+      \addplot+[mark=square*, thick, red] coordinates {(10,2.10) (50,2.23) (100,2.15) (250,2.22) (300,2.30)};
+      \addlegendentry{Throughput (res/s)}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Latency (left axis) and throughput (right axis) vs.\ number of
+           resumes $N$, reranker ON, median of 3 runs.}
+  \label{fig:latency-throughput}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      width=0.85\textwidth, height=0.50\textwidth,
+      xlabel={Number of resumes ($N$)},
+      ylabel={Peak RSS (MB)},
+      grid=major, ymin=0,
+      legend pos=south east,
+      scaled x ticks=false,
+    ]
+      \addplot+[mark=*, thick, blue] coordinates {(10,1005) (50,1122) (100,1283) (250,1245) (300,1137)};
+      \addlegendentry{Reranker ON}
+      \addplot+[mark=square*, thick, orange] coordinates {(10,985) (50,1080) (100,1192) (250,1084) (300,1100)};
+      \addlegendentry{Reranker OFF}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Peak resident memory vs.\ number of resumes $N$, median of 3 runs.}
+  \label{fig:memory-vs-n}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+      xbar, xmin=0, xmax=70,
+      width=0.85\textwidth, height=0.42\textwidth,
+      xlabel={Share of pipeline time (\%)},
+      ytick={PDF extraction,Preprocessing,SBERT encode,Rerank (CE),RAKE,Email regex},
+      yticklabels={PDF extraction,Preprocessing,SBERT encode,Rerank (CE),RAKE,Email regex},
+      y axis line style={opacity=0},
+      tickwidth=0pt,
+      enlarge y limits=0.12,
+      nodes near coords,
+      nodes near coords style={font=\small},
+      bar width=14pt,
+    ]
+      \addplot+[fill=blue!55] coordinates {(33.9,PDF extraction) (0.7,Preprocessing) (11.6,SBERT encode) (53.2,Rerank (CE)) (0.4,RAKE) (0.1,Email regex)};
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Stage breakdown of pipeline time at $N=100$ (reranker ON,
+           mean of 3 runs). Total $\approx 46.90$~s;
+           percentages may not sum to 100 due to rounding.}
+  \label{fig:stage-breakdown}
+\end{figure}
+
+%% Optional companion table (same data) ------------------------------------
+\begin{table}[htbp]
+  \centering
+  \caption{Stage timings at $N=100$ (reranker ON, mean of 3 runs).}
+  \label{tab:stage-breakdown}
+  \begin{tabular}{lrr}
+    \hline
+    Stage            & Time (s) & Share (\%) \\ \hline
+    PDF extraction   &   15.90 &     33.9 \\
+    Preprocessing    &    0.33 &      0.7 \\
+    SBERT encode     &    5.45 &     11.6 \\
+    Rerank (CE)      &   24.96 &     53.2 \\
+    RAKE             &    0.20 &      0.4 \\
+    Email regex      &    0.06 &      0.1 \\
+    \hline
+    \textbf{Total} & \textbf{46.90} & \textbf{100.0} \\ \hline
+  \end{tabular}
+\end{table}
