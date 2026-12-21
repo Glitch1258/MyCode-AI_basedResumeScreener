@@ -50,36 +50,15 @@ logger = logging.getLogger(__name__)
 # --------------------------------------------------------------------------- #
 # Performance instrumentation
 # --------------------------------------------------------------------------- #
-# `PERF` is rewritten at the start of every screen_resumes() call and filled
-# with per-stage timings + memory deltas. Import it after a run to collect
-# numbers for benchmarks / the SRS report:
-#
-#     from resume_screener import PERF
-#     df = system.screen_resumes(paths, jd)
-#     print(PERF["total_s"], PERF["peak_rss_mb"])
-#
-# Keys (all floats unless noted):
-#   n_resumes, n_processed               — int counts
-#   total_s                              — wall clock of screen_resumes()
-#   pdf_extract_s, preprocess_s          — inside process_resume_files()
-#   sbert_s                              — Sentence-BERT encode (resumes)
-#   rerank_s                             — CrossEncoder predict (top_n)
-#   rake_s                               — RAKE keyword extraction
-#   email_s                              — email regex extraction
-#   rss_start_mb, rss_end_mb             — RSS at start/end of run
-#   peak_rss_mb                          — max RSS sampled *during* this run
-#                                          (cross-platform: psutil only)
-#   peak_vram_mb                         — CUDA peak (0 on CPU)
-#   device, top_n, use_reranker          — config for reproducibility
-#
-# Note: peak_rss_mb is sampled between stages (5 points) — cheap, portable,
-# and reflects the memory footprint of *this* screening run, not the whole
-# Python process (which would include the Gradio UI and stale caches).
-# --------------------------------------------------------------------------- #
 PERF: Dict[str, float] = {}
 
 # Fixed batch size so SBERT / CrossEncoder timings are comparable across runs.
 _BATCH_SIZE = 32
+
+# Cap text handed to the cross-encoder. Adversarial resumes sometimes
+# append keyword-stuffing walls outside the natural resume body; the
+# leading N chars are almost always the real document. 20 KB ~= 5 pages.
+MAX_CE_CHARS = 20_000
 
 
 def _rss_mb() -> float:
@@ -104,6 +83,22 @@ def _reset_gpu_peak() -> None:
         torch.cuda.reset_peak_memory_stats()
 
 
+def _candidate_name_from_filename(filename: str) -> str:
+    """Derive a readable candidate name from a filename.
+
+    'John Smith_Final v2.PDF' -> 'John Smith Final v2'
+    'jane.doe-resume.docx'    -> 'jane doe resume'
+    'résumé.pdf'              -> 'résumé'
+
+    Strips the extension exactly once (case-insensitive), converts
+    common separators (_ - .) to spaces, and collapses whitespace.
+    """
+    stem = os.path.splitext(str(filename or ""))[0]
+    stem = re.sub(r"[_\-\.]+", " ", stem)
+    stem = re.sub(r"\s+", " ", stem).strip()
+    return stem or str(filename or "Candidate")
+
+
 class ResumeScreeningSystem:
     def __init__(self,
                  sentence_model_name: str = 'all-MiniLM-L6-v2',
@@ -124,7 +119,7 @@ class ResumeScreeningSystem:
         self.results = None
 
     # ------------------------------------------------------------------ #
-    # Extraction / preprocessing (both instrumented per-file & aggregated)
+    # Extraction / preprocessing
     # ------------------------------------------------------------------ #
     def extract_text_from_pdf(self, pdf_path: str) -> str:
         try:
@@ -212,7 +207,6 @@ class ResumeScreeningSystem:
     # Embeddings / keywords
     # ------------------------------------------------------------------ #
     def compute_embeddings(self, texts: List[str]) -> np.ndarray:
-        # Fixed batch_size → comparable timings across runs.
         return self.sentence_model.encode(
             texts, batch_size=_BATCH_SIZE, convert_to_tensor=False
         )
@@ -231,12 +225,11 @@ class ResumeScreeningSystem:
     # ------------------------------------------------------------------ #
     def screen_resumes(self, resume_files: List[str], job_description: str,
                        use_reranker: bool = True) -> pd.DataFrame:
-        # --- reset PERF & GPU peak for this run -----------------------
         PERF.clear()
         _reset_gpu_peak()
         t_run_start = time.perf_counter()
         rss_start = _rss_mb()
-        peak = rss_start  # running peak, sampled between stages
+        peak = rss_start
 
         PERF["device"] = self.device
         PERF["top_n"] = int(self.top_n)
@@ -265,7 +258,6 @@ class ResumeScreeningSystem:
         logger.info("Time taken to screen all resumes --- %s seconds ---" % PERF["sbert_s"])
         peak = _sample_peak(peak)
 
-        # --- Cosine similarity (trivial, no timer needed) -------------
         similarities = cosine_similarity(
             resume_embeddings, jd_embedding.reshape(1, -1)
         ).flatten()
@@ -288,7 +280,13 @@ class ResumeScreeningSystem:
             logger.info(f"Selected top {len(top_results)} candidates for Cross-Encoder reranking")
             t_rerank = time.perf_counter()
             if top_results:
-                pairs = [(job_description, r['raw_text']) for r in top_results]
+                # Cap each document to MAX_CE_CHARS so adversarial
+                # keyword-stuffing walls (usually appended at the end)
+                # don't dominate the cross-encoder signal.
+                pairs = [
+                    (job_description, (r['raw_text'] or "")[:MAX_CE_CHARS])
+                    for r in top_results
+                ]
                 cross_scores = self.cross_encoder.predict(pairs, batch_size=_BATCH_SIZE)
                 for result, score in zip(top_results, cross_scores):
                     result['cross_encoder_score'] = float(score)
@@ -329,7 +327,7 @@ class ResumeScreeningSystem:
             email = extract_email_for_row(r.get('raw_text', ''))
             rows.append({
                 'row_id': i,
-                'Candidate Name': r['filename'].replace('.pdf', '').replace('.docx', ''),
+                'Candidate Name': _candidate_name_from_filename(r['filename']),
                 'Email': email,
                 'Initial Similarity Score': r.get('initial_similarity', 0),
                 'Final Cross-Encoder Score': (

@@ -1,0 +1,70 @@
+\documentclass[10pt]{article}
+\usepackage[a4paper,landscape,margin=1.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{pdflscape}      % rotates the PDF pages themselves
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\LTcapwidth}{\textwidth}
+
+\begin{document}
+
+% --- automatic List of Tables -------------------------------------------
+\listoftables
+\clearpage
+
+% --- the table itself, on landscape page(s) -----------------------------
+\begin{landscape}
+%% ---- landscape, multi-page, List-of-Tables aware table ----------------
+\begin{longtable}{@{}l l c c c c c c c c c@{}}
+\caption[Pipeline benchmark results]{%
+  Retrieval-pipeline benchmark results as a function of the number of
+  documents $n$ and of whether the neural reranker is enabled.
+  ``Total time'' is reported as mean $\pm$ standard deviation over
+  three repetitions; ``Throughput'' is the mean number of
+  results returned per second; ``Peak RSS'' is the maximum resident
+  set size observed; the last six columns give the mean wall-clock
+  time of the individual pipeline stages.}
+\label{tab:pipeline-benchmark}\\
+\toprule
+ & & \multicolumn{2}{c}{Run level} & Memory & \multicolumn{6}{c}{Per-stage time (s)} \\
+\cmidrule(lr){3-4}\cmidrule(lr){6-11}
+$n$ & Reranker & Total time (s) & Throughput (res/s) & Peak RSS (MB)
+    & Extract & Preproc. & SBERT & Rerank & RAKE & Email \\
+\midrule
+\endfirsthead
+\multicolumn{11}{@{}l}{\small\textit{Table~\thetable{} (continued from previous page)}}\\[2pt]
+\toprule
+ & & \multicolumn{2}{c}{Run level} & Memory & \multicolumn{6}{c}{Per-stage time (s)} \\
+\cmidrule(lr){3-4}\cmidrule(lr){6-11}
+$n$ & Reranker & Total time (s) & Throughput (res/s) & Peak RSS (MB)
+    & Extract & Preproc. & SBERT & Rerank & RAKE & Email \\
+\midrule
+\endhead
+\midrule
+\multicolumn{11}{r@{}}{\small\textit{Continued on next page}}\\
+\endfoot
+\bottomrule
+\endlastfoot
+10 & Yes & 14.80 $\pm$ 2.33 & 1.79 & 1,006.7 & 1.80 & 1.085 & 0.66 & 2.44 & 0.023 & 0.005 \\
+10 & No & 10.97 $\pm$ 0.08 & 4.39 & 994.4 & 1.57 & 0.039 & 0.62 & 0.00 & 0.022 & 0.005 \\
+\addlinespace[3pt]
+50 & Yes & 31.20 $\pm$ 0.88 & 2.23 & 1,146.3 & 6.82 & 0.142 & 3.01 & 12.39 & 0.081 & 0.019 \\
+50 & No & 18.16 $\pm$ 0.01 & 5.29 & 1,161.3 & 6.59 & 0.142 & 2.59 & 0.00 & 0.081 & 0.019 \\
+\addlinespace[3pt]
+100 & Yes & 55.65 $\pm$ 0.77 & 2.13 & 1,291.3 & 15.90 & 0.331 & 5.45 & 24.96 & 0.203 & 0.058 \\
+100 & No & 30.46 $\pm$ 0.07 & 4.62 & 1,193.9 & 15.58 & 0.336 & 5.44 & 0.00 & 0.199 & 0.055 \\
+\addlinespace[3pt]
+250 & Yes & 447.70 $\pm$ 567.33 & 1.57 & 1,250.6 & 34.43 & 0.741 & 13.04 & 390.06 & 0.479 & 0.118 \\
+250 & No & 57.19 $\pm$ 0.18 & 5.16 & 1,214.4 & 33.80 & 0.736 & 13.25 & 0.00 & 0.483 & 0.127 \\
+\addlinespace[3pt]
+300 & Yes & 139.02 $\pm$ 0.37 & 2.30 & 1,148.9 & 38.66 & 0.839 & 14.83 & 75.15 & 0.574 & 0.147 \\
+300 & No & 63.86 $\pm$ 0.35 & 5.45 & 1,135.4 & 38.61 & 0.835 & 14.83 & 0.00 & 0.558 & 0.148 \\
+\end{longtable}
+%% ---------------------------------------------------------------------
+\end{landscape}
+
+\end{document}

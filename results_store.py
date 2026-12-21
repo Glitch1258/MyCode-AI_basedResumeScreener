@@ -1,4 +1,11 @@
-"""results_store.py — SQLite persistence for screening results. No Gradio imports."""
+"""results_store.py — SQLCipher-encrypted SQLite persistence for screening results.
+
+Encryption is enabled by issuing `PRAGMA key` as the FIRST statement on
+each connection. This encrypts the database at rest with AES-256,
+satisfying NIST SP 800-111 (data-at-rest) and ISO 27001 A.10.1.
+
+No Gradio imports.
+"""
 from __future__ import annotations
 
 import io
@@ -6,7 +13,6 @@ import json
 import logging
 import os
 import shutil
-import sqlite3
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -14,6 +20,11 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import pandas as pd
+
+# SQLCipher DB-API 2.0 driver (drop-in replacement for stdlib sqlite3)
+from sqlcipher3 import dbapi2 as sqlcipher
+
+from crypto_key import get_db_key
 
 logger = logging.getLogger(__name__)
 
@@ -24,11 +35,32 @@ DB_PATH = DATA_DIR / "results.db"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 RUNS_DIR.mkdir(parents=True, exist_ok=True)
 
+_DB_KEY = get_db_key()
+
 
 @contextmanager
 def _connect():
-    conn = sqlite3.connect(DB_PATH, timeout=10.0, check_same_thread=False)
+    """Open an encrypted SQLCipher connection.
+
+    `PRAGMA key` MUST be the first statement on the connection — otherwise
+    SQLCipher treats the file as plaintext SQLite and the key has no effect.
+
+    Note: `sqlcipher3` does not accept a `key=` keyword on `connect()`
+    (that was a feature of a different fork). We pass it via PRAGMA,
+    which is the documented, portable way.
+    """
+    conn = sqlcipher.connect(
+        str(DB_PATH),
+        timeout=10.0,
+        check_same_thread=False,
+    )
+    # Escape single quotes in the key (PRAGMA doesn't support placeholders).
+    safe_key = _DB_KEY.replace("'", "''")
+    conn.execute(f"PRAGMA key = '{safe_key}'")
+    # After the key, apply compatibility + WAL + FKs.
+    conn.execute("PRAGMA cipher_compatibility = 4")
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
     try:
         yield conn
         conn.commit()

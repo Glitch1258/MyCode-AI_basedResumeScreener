@@ -1,0 +1,35 @@
+# one-time setup
+pip install pytest pytest-cov pytest-mock
+
+# run everything
+pytest
+
+# by tier
+python -m pytest -m system #<-- this format works only
+pytest -m unit                    # fast only (~2s)
+pytest -m integration             # ~30s
+pytest -m system                  # full model pipeline
+pytest -m acceptance              # SRS scenarios
+pytest -m "not slow"              # skip slow tests
+
+# with coverage
+pytest -m unit --cov=. --cov-report=term-missing
+
+
+
+---------
+
+cd "D:\resume screener\MyCode-AI_basedResumeScreener-branch7"
+pytest tests/test_stress_500_resumes.py -v -s
+
+# Larger N to stress more
+$env:STRESS_N_PDFS = "1000"
+pytest tests/test_stress_500_resumes.py -v -s
+
+# Enable reranker for worst-case path
+$env:STRESS_USE_RERANKER = "1"
+pytest tests/test_stress_500_resumes.py -v -s
+
+# Override a threshold on a slower CI box
+$env:STRESS_LATENCY_MAX_S = "600"
+pytest tests/test_stress_500_resumes.py -v -s

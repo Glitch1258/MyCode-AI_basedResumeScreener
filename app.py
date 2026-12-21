@@ -1,4 +1,5 @@
 """Gradio entry point."""
+import html as _html
 import logging
 import os
 import shutil
@@ -72,6 +73,15 @@ def _parse_datetime_safe(year_str, month_str, day_str, hour_str, min_str) -> dat
             f"Invalid date/time: year={year_str}, month={month_str}, day={day_str}, "
             f"hour={hour_str}, min={min_str} ({e})"
         )
+
+
+def _esc(s) -> str:
+    """Escape a user-provided string for safe HTML embedding.
+
+    All values interpolated into raw HTML (names, emails, titles, ...) must
+    go through this. Filenames in particular are attacker-controlled.
+    """
+    return _html.escape(str(s if s is not None else ""), quote=True)
 
 
 def create_gradio_interface():
@@ -480,8 +490,10 @@ def create_gradio_interface():
             chunks = chunk_recipients(emails)
             links_html = "<div style='margin-top:12px;'>"
             for i, chunk in enumerate(chunks, 1):
-                gmail = build_gmail_url(chunk)
-                mailto = build_mailto_url(chunk)
+                gmail = _esc(build_gmail_url(chunk))
+                mailto = _esc(build_mailto_url(chunk))
+                # Emails are already regex-validated in email_extractor, but
+                # escaping is defense in depth.
                 links_html += (
                     f"<div style='margin-bottom:8px; padding:8px; background:#f9fafb; border:1px solid #e5e7eb; border-radius:6px;'>"
                     f"<strong>Batch {i}</strong> ({len(chunk)} recipients): "
@@ -545,10 +557,22 @@ def create_gradio_interface():
             links_html = "<div style='margin-top:12px; max-height:400px; overflow-y:auto;'>"
             current_start = start_dt
 
+            # Escape user-supplied fields before interpolating into HTML.
+            safe_title = _esc(title)
+            safe_desc = _esc(desc)
+            safe_location = _esc(location)
+
             for name, email in candidates:
                 current_end = current_start + datetime.timedelta(minutes=int(duration))
-                gcal = build_gcal_url(f"{title} - {name}", current_start, current_end, desc, location, email)
+                gcal = build_gcal_url(
+                    f"{title} - {name}", current_start, current_end,
+                    desc, location, email,
+                )
 
+                # Escape everything that goes into HTML.
+                safe_name = _esc(name)
+                safe_email = _esc(email)
+                safe_gcal = _esc(gcal)
                 time_label = (
                     f"{current_start.strftime('%Y-%m-%d %H:%M')} - "
                     f"{current_end.strftime('%H:%M')}"
@@ -556,8 +580,8 @@ def create_gradio_interface():
 
                 links_html += (
                     f"<div style='margin-bottom:8px; padding:12px; background:#f9fafb; border:1px solid #e5e7eb; border-radius:6px; display:flex; justify-content:space-between; align-items:center;'>"
-                    f"<div><strong>{name}</strong> <br><span style='font-size:12px;color:#666;'>{email}</span> <br><span style='font-size:12px;color:#2563eb; font-weight:bold;'>⏰ {time_label}</span></div>"
-                    f"<a href='{gcal}' target='_blank' "
+                    f"<div><strong>{safe_name}</strong> <br><span style='font-size:12px;color:#666;'>{safe_email}</span> <br><span style='font-size:12px;color:#2563eb; font-weight:bold;'>⏰ {time_label}</span></div>"
+                    f"<a href='{safe_gcal}' target='_blank' "
                     f"onclick=\"this.style.background='#10b981';this.textContent='✅ Scheduled';\" "
                     f"style='background:#4285f4;color:#fff;padding:6px 12px;"
                     f"border-radius:4px;text-decoration:none;font-weight:bold; font-size:13px;'>📅 Schedule</a>"
@@ -614,9 +638,17 @@ def create_gradio_interface():
             return gr.update(visible=False)
 
         def generate_upload_link(request: gr.Request):
-            host_header = request.headers.get("host", "localhost")
-            hostname = host_header.split(":")[0]
+            # Prefer an explicit public host (env var) over the attacker-
+            # controlled Host: header. The header can be spoofed to make the
+            # generated link point at an attacker domain.
+            host_env = os.environ.get("APP_PUBLIC_HOST")
+            if host_env:
+                hostname = host_env
+            else:
+                host_header = request.headers.get("host", "localhost")
+                hostname = host_header.split(":")[0]
             link = f"http://{hostname}:{_UPLOAD_PORT}/"
+            safe_link = _esc(link)
             html = f"""
             <div style='margin-top:12px; padding:14px; background:#f0f9ff;
                         border:1px solid #0ea5e9; border-radius:8px;'>
@@ -626,21 +658,21 @@ def create_gradio_interface():
                 <code style='display:block; margin-top:8px; padding:10px;
                              background:#fff; border:1px solid #cbd5e1;
                              border-radius:6px; font-size:13px; word-break:break-all;'>
-                    {link}
+                    {safe_link}
                 </code>
                 <div style='margin-top:10px; display:flex; gap:8px;'>
-                    <button onclick="navigator.clipboard.writeText('{link}');
+                    <button onclick="navigator.clipboard.writeText('{safe_link}');
                             this.textContent='✅ Copied!';"
                         style='background:#0ea5e9;color:#fff;padding:6px 12px;
                                border:none;border-radius:4px;cursor:pointer;
                                font-weight:bold;font-size:13px;'>📋 Copy</button>
-                    <a href='{link}' target='_blank'
+                    <a href='{safe_link}' target='_blank'
                        style='background:#6b7280;color:#fff;padding:6px 12px;
                               border-radius:4px;text-decoration:none;
                               font-weight:bold;font-size:13px;'>🔗 Open</a>
                 </div>
                 <p style='margin-top:10px; font-size:12px; color:#64748b;'>
-                    Files uploaded here are saved to: <code>{UPLOAD_DIR}</code>
+                    Files uploaded here are saved to: <code>{_esc(UPLOAD_DIR)}</code>
                 </p>
             </div>
             """

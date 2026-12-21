@@ -1,6 +1,7 @@
 """HTML + DataFrame helpers for the Gradio UI."""
 import html as _html
 import os
+from urllib.parse import quote
 
 import pandas as pd
 
@@ -11,6 +12,11 @@ EMPTY_PREVIEW_HTML = (
     "height:100%;min-height:600px;border:2px dashed #bbb;border-radius:8px;"
     "color:#888;font-size:14px;'>Empty slot — click a candidate to preview</div>"
 )
+
+
+def _esc(s) -> str:
+    """Escape a string for safe HTML / Markdown-that-renders-HTML output."""
+    return _html.escape(str(s if s is not None else ""), quote=True)
 
 
 def make_display_df(view_df) -> pd.DataFrame:
@@ -27,7 +33,10 @@ def empty_match_df() -> pd.DataFrame:
 
 
 def pdf_iframe_html(highlighted_path: str, original_path: str, height: int = 620) -> str:
-    url = f"/gradio_api/file={highlighted_path}"
+    # URL-encode the path so filenames with spaces, '#', '?', '&', '%',
+    # non-ASCII characters, etc. still resolve correctly.
+    safe_path = quote(str(highlighted_path), safe="/")
+    url = f"/gradio_api/file={safe_path}"
     return (
         f"<div style='width:100%;height:{height}px;'>"
         f"<iframe src='{url}' style='width:100%;height:100%;border:1px solid #ddd;"
@@ -45,14 +54,15 @@ def slot_from_state(slot, slot_num: int):
     except Exception:
         return EMPTY_PREVIEW_HTML, f"### Preview Slot {slot_num}"
     return pdf_iframe_html(highlighted, original), \
-           f"### Preview Slot {slot_num}: {os.path.basename(original)}"
+           f"### Preview Slot {slot_num}: {_esc(os.path.basename(original))}"
 
 
 def slot_title(slot, slot_num: int) -> str:
     if not slot:
         return f"### Preview Slot {slot_num}"
     try:
-        return f"### Preview Slot {slot_num}: {os.path.basename(slot[1])}"
+        # Filename comes from an untrusted upload — escape before rendering.
+        return f"### Preview Slot {slot_num}: {_esc(os.path.basename(slot[1]))}"
     except Exception:
         return f"### Preview Slot {slot_num}"
 

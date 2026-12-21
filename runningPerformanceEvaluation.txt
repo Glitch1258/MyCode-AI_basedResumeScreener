@@ -1,0 +1,6 @@
+python benchmark.py --corpus ./sample_resumes --jd ./jd.pdf --sizes 10 --repeats 3 --out e1.csv
+python benchmark.py --corpus ./sample_resumes --jd ./jd.pdf --sizes 10,50,100,250,300 --repeats 3 --out e2.csv
+python benchmark.py --corpus ./sample_resumes --jd ./jd.pdf --sizes 100,300 --repeats 3 --out e3.csv
+python benchmark.py --corpus ./sample_resumes --jd ./jd.pdf --sizes 100 --repeats 3 --out e4.csv
+py-spy record -o profile.svg -- python benchmark.py --corpus ./sample_resumes --jd ./jd.pdf --sizes 100 --repeats 1 --out e6.csv
+py-spy record --format speedscope -o profile.speedscope.json -- python benchmark.py --corpus ./sample_resumes --jd ./jd.pdf --sizes 100 --repeats 1

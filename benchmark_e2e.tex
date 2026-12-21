@@ -1,0 +1,43 @@
+\documentclass[10pt]{article}
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+
+\begin{document}
+
+\listoftables
+\clearpage
+
+\begin{longtable}{@{}r l c c c@{}}
+\caption[End-to-end latency, RAM use, and throughput]{%
+  End-to-end latency (mean $\pm$ standard deviation over repetitions),
+  peak RAM use, and mean throughput as a function of the number of
+  documents~$n$ and of whether the neural reranker is enabled.}
+\label{tab:e2e-rss-thr}\\
+\toprule
+$n$ & Reranker & End-to-end latency (s) & Peak RSS (MB) & Throughput (res/s) \\
+\midrule
+\endfirsthead
+\toprule
+$n$ & Reranker & End-to-end latency (s) & Peak RSS (MB) & Throughput (res/s) \\
+\midrule
+\endhead
+\bottomrule
+\endlastfoot
+10 & Yes & 14.80 $\pm$ 2.33 & 1,006.7 & 1.79 \\
+10 & No & 10.97 $\pm$ 0.07 & 994.4 & 4.39 \\
+50 & Yes & 31.20 $\pm$ 0.88 & 1,146.3 & 2.23 \\
+50 & No & 18.16 $\pm$ 0.01 & 1,161.3 & 5.29 \\
+100 & Yes & 55.65 $\pm$ 0.77 & 1,291.3 & 2.13 \\
+100 & No & 30.45 $\pm$ 0.07 & 1,193.9 & 4.62 \\
+250 & Yes & 447.70 $\pm$ 567.33 & 1,250.6 & 1.57 \\
+250 & No & 57.19 $\pm$ 0.18 & 1,214.4 & 5.16 \\
+300 & Yes & 139.02 $\pm$ 0.38 & 1,148.9 & 2.30 \\
+300 & No & 63.86 $\pm$ 0.35 & 1,135.4 & 5.45 \\
+\end{longtable}
+
+\end{document}
